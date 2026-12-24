@@ -1,0 +1,8 @@
+[
+  {
+    "name": "vxpipe-flow-editor",
+    "version": "1.0.0",
+    "description": "Create, edit, troubleshoot and test Vxpipe voice flows through OAuth Platform MCP. Use for agent instructions, call settings, participant permissions, greetings, keypad menus, tools and private transfers. Requires access to the target tenant.",
+    "digest": "sha256:c29dda9bdec3ea986f3b629edb7bb13637144ee60daaef34c5fefe237640420e"
+  }
+]
