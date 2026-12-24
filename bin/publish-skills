@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""Publish or verify a versioned skill. Emit metadata only after checking GitHub bytes."""
+import argparse
+import gzip
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+REPOSITORY = "vxpipe/skills"
+
+
+def check_version(text):
+    if not re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", text):
+        raise ValueError("Expected a stable major.minor.patch version")
+
+
+def package(source):
+    if source.is_symlink():
+        raise ValueError("Skill root must be a directory")
+    files = {}
+    for path in sorted(source.rglob("*")):
+        name = path.relative_to(source).as_posix()
+        if path.is_symlink() or not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_./-]*", name):
+            raise ValueError(f"Unsafe input: {name}")
+        if path.is_dir() or name == "VERSION":
+            continue
+        if not path.is_file() or not re.fullmatch(r"SKILL\.md|references/.+\.md|scripts/.+\.py", name):
+            raise ValueError(f"Unexpected resource: {name}")
+        files[name] = path.read_bytes()
+    if source.name == "vxpipe-flow-editor":
+        required = {"scripts/bind_prompt.py", "references/prompts.md", "references/resources.md",
+                    "references/settings.md", "references/verification.md"}
+        if required - files.keys():
+            raise ValueError("Incomplete flow editor skill")
+    for name, data in files.items():
+        if name.endswith(".md"):
+            for target in re.findall(r"\]\(([^)#]+)", data.decode()):
+                if "://" not in target and os.path.normpath(Path(name).parent / target) not in files:
+                    raise ValueError(f"Missing resource: {target}")
+    header = files["SKILL.md"].decode().split("---\n", 2)[1]
+    metadata = dict(line.split(": ", 1) for line in header.splitlines())
+    if metadata["name"] != source.name or not re.fullmatch("[a-z0-9]+(-[a-z0-9]+)*", source.name):
+        raise ValueError("Invalid skill name")
+    description = metadata["description"]
+    if not description.strip() or re.search(r"[\r\n<>]", description):
+        raise ValueError("Invalid skill description")
+    stream = io.BytesIO()
+    with gzip.GzipFile(fileobj=stream, mode="wb", mtime=0) as zipped:
+        with tarfile.open(fileobj=zipped, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+            for name, data in files.items():
+                member = tarfile.TarInfo(name)
+                member.size = len(data)
+                member.mode = 0o755 if name.startswith("scripts/") else 0o644
+                tar.addfile(member, io.BytesIO(data))
+    return description, stream.getvalue()
+
+
+def github_record(path):
+    response = subprocess.run(["gh", "api", f"repos/{REPOSITORY}/{path}"],
+                              capture_output=True, text=True, timeout=30)
+    if response.returncode == 0:
+        return json.loads(response.stdout)
+    if "(HTTP 404)" in response.stderr:
+        return None
+    raise RuntimeError("Cannot verify release state. No assets published.")
+
+
+def prepare(source):
+    description, data = package(source)
+    version = (source / "VERSION").read_text().strip()
+    check_version(version)
+    return source.name, version, description, data
+
+
+def publish(name, version, description, data):
+    tag = f"skills-{name}-v{version}"
+    filename = f"{name}-{version}.tar.gz"
+    repo = ["--repo", REPOSITORY]
+    release = github_record(f"releases/tags/{tag}")
+    if release is not None:
+        if release["draft"] or release["prerelease"]:
+            raise ValueError("Expected a published stable release")
+    else:
+        if github_record(f"git/ref/tags/{tag}") is not None:
+            raise ValueError("Refusing to reuse a tag without a published release")
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory) / filename
+            archive.write_bytes(data)
+            subprocess.run(["gh", "release", "create", tag, str(archive), *repo,
+                            "--title", f"{name} {version}", "--notes", description,
+                            "--latest=false", "--target", os.environ["GITHUB_SHA"]],
+                           check=True, stdout=sys.stderr, timeout=120)
+
+    # Never edit a release, replace an asset, or retry a partial release as an upload.
+    downloaded = subprocess.check_output(["gh", "release", "download", tag, *repo,
+                                          "--pattern", filename, "--output", "-"], timeout=120)
+    if downloaded != data:
+        raise ValueError("Published archive differs. Bump VERSION for changed content.")
+    return dict(name=name, version=version, description=description,
+                digest="sha256:" + hashlib.sha256(downloaded).hexdigest())
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--all", action="store_true", help="Publish every skill in the parent directory")
+    parser.add_argument("source", type=Path)
+    args = parser.parse_args()
+    roots = [args.source]
+    if args.all:
+        roots = sorted(item for item in args.source.iterdir() if (item / "SKILL.md").is_file())
+        if not roots:
+            parser.error("No portable skills found")
+    # Validate all inputs before publishing any release. A retry rechecks prior uploads.
+    packages = [prepare(root) for root in roots]
+    records = [publish(*package_info) for package_info in packages]
+    print(json.dumps(records if args.all else records[0], indent=2))
