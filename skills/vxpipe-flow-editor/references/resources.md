@@ -1,6 +1,6 @@
 # Build a portable definition
 
-This reference covers schema `20261128.01`. Use the server's supported schema for new flows. Preserve the existing version on edits. If it differs, check the installed schema before changing fields. Flow IDs are server-assigned decimal strings. The source goes in `flow_definition`. Never insert read-response metadata into it.
+This reference covers schema `20261128.01`. Use the server's supported schema for new flows. Preserve the existing version on edits. If it differs, check the installed schema before changing fields. Flow IDs are server-assigned decimal strings. The source goes in `flow_spec`. Never insert read-response metadata into it.
 
 ## Resolve choices
 
