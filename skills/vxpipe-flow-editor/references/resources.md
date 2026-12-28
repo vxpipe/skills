@@ -30,7 +30,7 @@ This incoming web example is a template. Replace every uppercase placeholder wit
     "model_type": "llm",
     "capabilities": {
       "speech_to_text": {"provider": "STT", "model": "STT_MODEL", "credential_name": "STT_BINDING"},
-      "model_inference": {"provider": "LLM", "model": "LLM_MODEL", "credential_name": "LLM_BINDING"},
+      "llm": {"provider": "LLM", "model": "LLM_MODEL", "credential_name": "LLM_BINDING"},
       "text_to_speech": {"provider": "TTS", "model": "TTS_MODEL", "credential_name": "TTS_BINDING", "options": {"VOICE_PARAMETER": "VOICE_ID"}}
     }
   },
